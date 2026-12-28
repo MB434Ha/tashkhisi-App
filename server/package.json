@@ -1,0 +1,1 @@
+{"dependencies":{"zod":"^4.4.3"},"description":"خادم تحليل صورة الحالة الظاهرة بالذكاء الاصطناعي لتطبيق فرز طبي ذكي — يُنشر مستقلًا على HTTPS","engines":{"node":">=20"},"name":"smart-medical-triage-server","private":true,"scripts":{"dev":"node --env-file=.env index.mjs","start":"node index.mjs"},"type":"module","version":"1.0.0"}
