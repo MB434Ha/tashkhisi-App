@@ -76,10 +76,10 @@ jobs:
             *) echo "::warning::API_BASE_URL لا يبدأ بـ https:// — تحليل الصورة قد لا يعمل داخل التطبيق." ;;
           esac
 
-      - name: تثبيت Node.js 20
+      - name: تثبيت Node.js 22
         uses: actions/setup-node@v4
         with:
-          node-version: 20
+          node-version: 22
           cache: npm
           cache-dependency-path: ${{ env.PROJECT_DIR }}/package-lock.json
 
