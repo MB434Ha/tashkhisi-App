@@ -1,0 +1,130 @@
+# تشخيصي: بناء نسخة رسمية موقّعة ونشرها في Releases
+name: Build APK (تشخيصي)
+
+on:
+  push:
+    branches: [main, master]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: build-apk-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  # يُحقن في بناء الواجهة باسمها الذي يقرأه التطبيق.
+  # فارغ = يعمل التطبيق دون تحليل صورة.
+  VITE_API_BASE_URL: ${{ vars.API_BASE_URL }}
+  APP_VERSION: ${{ github.run_number }}
+  UPDATE_REPO: ${{ vars.UPDATE_REPO || github.repository }}
+
+jobs:
+  build:
+    name: بناء النسخة الرسمية
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: تنزيل كود المستودع
+        uses: actions/checkout@v4
+
+      - name: تحديد مجلد المشروع (أو فك ضغط ZIP)
+        shell: bash
+        run: |
+          set -euo pipefail
+          project_dir=""
+          if [ -f package.json ] && [ -d android ]; then
+            project_dir="."
+          elif [ -f smart-medical-triage/package.json ]; then
+            project_dir="smart-medical-triage"
+          else
+            shopt -s nullglob
+            zips=(*.zip)
+            for z in "${zips[@]}"; do
+              echo "فك ضغط: $z"
+              unzip -o -q "$z"
+            done
+            if [ -f package.json ] && [ -d android ]; then
+              project_dir="."
+            elif [ -f smart-medical-triage/package.json ]; then
+              project_dir="smart-medical-triage"
+            else
+              found="$(find . -maxdepth 3 -name package.json \
+                -not -path '*/node_modules/*' \
+                -not -path '*/server/*' | head -n 1 || true)"
+              if [ -n "$found" ]; then
+                project_dir="$(dirname "$found")"
+              fi
+            fi
+          fi
+          if [ -z "$project_dir" ] || [ ! -d "$project_dir/android" ]; then
+            echo "::error::لم أجد مشروع التطبيق. ارفع محتويات المشروع أو ملف ZIP في جذر المستودع."
+            exit 1
+          fi
+          echo "PROJECT_DIR=$project_dir" >> "$GITHUB_ENV"
+          echo "مجلد المشروع: $project_dir"
+          case "${VITE_API_BASE_URL:-}" in
+            "") echo "::warning::متغير API_BASE_URL فارغ: سيُبنى التطبيق كاملًا ما عدا تحليل الصورة." ;;
+            https://*) echo "API_BASE_URL مضبوط وسيُحقن في البناء." ;;
+            *) echo "::warning::API_BASE_URL لا يبدأ بـ https:// — تحليل الصورة قد لا يعمل داخل التطبيق." ;;
+          esac
+
+      - name: تثبيت Node.js 20
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+          cache-dependency-path: ${{ env.PROJECT_DIR }}/package-lock.json
+
+      - name: تثبيت JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: تثبيت أدوات أندرويد (SDK 35)
+        uses: android-actions/setup-android@v3
+        with:
+          packages: "platform-tools platforms;android-35 build-tools;35.0.0"
+
+      - name: تثبيت حزم المشروع
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd "$PROJECT_DIR"
+          if [ -f package-lock.json ]; then
+            npm ci || npm install
+          else
+            npm install
+          fi
+
+      - name: بناء الواجهة ومزامنة Capacitor
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd "$PROJECT_DIR"
+          npm run build
+          npx cap sync android
+
+      - name: بناء APK الرسمي الموقّع
+        shell: bash
+        env:
+          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+        run: |
+          set -euo pipefail
+          if [ -z "$KEYSTORE_BASE64" ] || [ -z "$KEYSTORE_PASSWORD" ]; then
+            echo "::error::أضف السرّين KEYSTORE_BASE64 و KEYSTORE_PASSWORD"; exit 1
+          fi
+          cd "$PROJECT_DIR/android"
+          echo "$KEYSTORE_BASE64" | base64 -d > app/release.keystore
+          printf 'storeFile=release.keystore\nstorePassword=%s\nkeyAlias=tashkhisi\nkeyPassword=%s\n' "$KEYSTORE_PASSWORD" "$KEYSTORE_PASSWORD" > keystore.properties
+          chmod +x gradlew
+          ./gradlew assembleRelease --no-daemon --stacktrace
+          cp app/build/outputs/apk/release/app-release.apk "$GITHUB_WORKSPACE/tashkhisi.apk"
+
+      - name: نشر الإصدار
+        env:
+          GH_TOKEN: ${{ secrets.RELEASE_TOKEN || github.token }}
+        run: gh release create "v$APP_VERSION" tashkhisi.apk -R "$UPDATE_REPO" --title "تشخيصي $APP_VERSION" --notes "تحديث" --latest
