@@ -41,10 +41,16 @@ jobs:
           else
             shopt -s nullglob
             zips=(*.zip)
-            for z in "${zips[@]}"; do
-              echo "فك ضغط: $z"
-              unzip -o -q "$z"
-            done
+            if [ -f tashkhisi-glb.zip ]; then
+              echo "فك ضغط: tashkhisi-glb.zip"
+              unzip -o -q tashkhisi-glb.zip
+            elif [ "${#zips[@]}" -eq 1 ]; then
+              echo "فك ضغط: ${zips[0]}"
+              unzip -o -q "${zips[0]}"
+            elif [ "${#zips[@]}" -gt 1 ]; then
+              echo "::error::وُجد أكثر من ملف ZIP دون tashkhisi-glb.zip. احذف ملفات ZIP القديمة من جذر المستودع واترك أحدث نسخة واحدة فقط، ثم أعد التشغيل."
+              exit 1
+            fi
             if [ -f package.json ] && [ -d android ]; then
               project_dir="."
             elif [ -f smart-medical-triage/package.json ]; then
@@ -99,6 +105,13 @@ jobs:
             npm install
           fi
 
+      - name: تشغيل الاختبارات
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd "$PROJECT_DIR"
+          npm test
+
       - name: بناء الواجهة ومزامنة Capacitor
         shell: bash
         run: |
@@ -132,7 +145,19 @@ jobs:
           }
           cp app/build/outputs/apk/release/app-release.apk "$GITHUB_WORKSPACE/tashkhisi.apk"
 
+      - name: رفع نسخة احتياطية من APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: tashkhisi-apk
+          path: tashkhisi.apk
+          if-no-files-found: error
+
       - name: نشر الإصدار
         env:
           GH_TOKEN: ${{ secrets.RELEASE_TOKEN || github.token }}
-        run: gh release create "v$APP_VERSION" tashkhisi.apk -R "$UPDATE_REPO" --title "تشخيصي $APP_VERSION" --notes "تحديث" --latest
+        run: |
+          if gh release view "v$APP_VERSION" -R "$UPDATE_REPO" >/dev/null 2>&1; then
+            gh release upload "v$APP_VERSION" tashkhisi.apk -R "$UPDATE_REPO" --clobber
+          else
+            gh release create "v$APP_VERSION" tashkhisi.apk -R "$UPDATE_REPO" --title "تشخيصي $APP_VERSION" --notes "تحديث" --latest
+          fi
