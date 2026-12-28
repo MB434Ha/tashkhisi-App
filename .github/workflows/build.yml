@@ -118,10 +118,18 @@ jobs:
             echo "::error::أضف السرّين KEYSTORE_BASE64 و KEYSTORE_PASSWORD"; exit 1
           fi
           cd "$PROJECT_DIR/android"
-          echo "$KEYSTORE_BASE64" | base64 -d > app/release.keystore
+          # إزالة المسافات والأسطر الزائدة الناتجة عن النسخ من الهاتف
+          KEYSTORE_PASSWORD="$(printf '%s' "$KEYSTORE_PASSWORD" | tr -d '[:space:]')"
+          printf '%s' "$KEYSTORE_BASE64" | tr -d '[:space:]' | base64 -d > app/release.keystore || { echo "::error::KEYSTORE_BASE64 منسوخ بشكل ناقص أو خاطئ"; exit 1; }
+          keytool -list -keystore app/release.keystore -storepass "$KEYSTORE_PASSWORD" -alias tashkhisi || { echo "::error::المفتاح أو كلمة السر غير صحيحين: أعد نسخ السرّين كاملين"; exit 1; }
           printf 'storeFile=release.keystore\nstorePassword=%s\nkeyAlias=tashkhisi\nkeyPassword=%s\n' "$KEYSTORE_PASSWORD" "$KEYSTORE_PASSWORD" > keystore.properties
           chmod +x gradlew
-          ./gradlew assembleRelease --no-daemon --stacktrace
+          ./gradlew assembleRelease --no-daemon 2>&1 | tee gradle.log || {
+            echo "===== سبب الفشل ====="
+            sed -n '/What went wrong/,/\* Try/p' gradle.log
+            grep -E "error:|^e:" gradle.log | head -20 || true
+            exit 1
+          }
           cp app/build/outputs/apk/release/app-release.apk "$GITHUB_WORKSPACE/tashkhisi.apk"
 
       - name: نشر الإصدار
