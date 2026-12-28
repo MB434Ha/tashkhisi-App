@@ -86,14 +86,14 @@ async function analyze(args) {
       : "",
   ].filter(Boolean);
 
-  const res = await fetch(`${AI_BASE_URL}/chat/completions`, {
+  const send = (model) => fetch(`${AI_BASE_URL}/chat/completions`, {
     method: "POST",
     headers: {
       "Content-Type": "application/json",
       Authorization: `Bearer ${AI_API_KEY}`,
     },
     body: JSON.stringify({
-      model: AI_MODEL,
+      model,
       temperature: 0.2,
       response_format: { type: "json_object" },
       messages: [
@@ -110,8 +110,25 @@ async function analyze(args) {
         },
       ],
     }),
-    signal: AbortSignal.timeout(120_000),
+    signal: AbortSignal.timeout(50_000),
   });
+  // عند ضغط المزوّد: إعادة المحاولة ثم الانتقال إلى نموذج بديل
+  const fallback = process.env.AI_FALLBACK_MODEL
+    || (AI_BASE_URL.includes("googleapis.com") ? "gemini-3.5-flash-lite" : AI_MODEL);
+  let res;
+  for (const [model, wait] of [[AI_MODEL, 0], [AI_MODEL, 2000], [fallback, 0], [fallback, 3000]]) {
+    if (wait) await new Promise((r) => setTimeout(r, wait));
+    try {
+      res = await send(model);
+    } catch (err) {
+      console.error("AI request failed", model, err.name);
+      res = undefined;
+      continue;
+    }
+    if (![429, 500, 502, 503, 504].includes(res.status)) break;
+    console.error("AI busy", model, res.status);
+  }
+  if (!res) throw Object.assign(new Error("انتهت مهلة نموذج التحليل."), { status: 502 });
   if (!res.ok) {
     console.error("AI error", res.status, (await res.text()).slice(0, 500));
     throw Object.assign(new Error(`تعذّر الوصول إلى نموذج التحليل (رمز ${res.status}).`), { status: 502 });
