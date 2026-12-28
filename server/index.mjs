@@ -172,7 +172,7 @@ const server = createServer(async (req, res) => {
     if (req.method !== "POST" || req.url !== "/api/analyze-photo") {
       return sendJson(req, res, 404, { error: "غير موجود." });
     }
-    if (rateLimited(req.socket.remoteAddress || "unknown")) {
+    if (rateLimited(String(req.headers["x-forwarded-for"] || req.socket.remoteAddress || "unknown").split(",")[0].trim())) {
       return sendJson(req, res, 429, { error: "طلبات كثيرة. انتظر قليلًا ثم حاول مجددًا." });
     }
     const chunks = [];
